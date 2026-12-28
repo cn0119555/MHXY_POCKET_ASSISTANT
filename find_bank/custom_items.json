@@ -1,0 +1,138 @@
+{
+  "items": [
+    {
+      "name": "一级家具(实机·踏春图)",
+      "categories": [
+        "一级家具"
+      ],
+      "file": "custom_icons/custom_000.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "一级家具(实机·漆花竹凳)",
+      "categories": [
+        "一级家具"
+      ],
+      "file": "custom_icons/custom_001.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "一级药品(实机·月见草)",
+      "categories": [
+        "一级药品"
+      ],
+      "file": "custom_icons/custom_002.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "女生的衣服(实机·五彩裙)",
+      "categories": [
+        "女生的衣服"
+      ],
+      "file": "custom_icons/custom_003.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "女生的衣服(实机·流云素裙)",
+      "categories": [
+        "女生的衣服"
+      ],
+      "file": "custom_icons/custom_004.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "宝石(实机·舍利子)",
+      "categories": [
+        "宝石"
+      ],
+      "file": "custom_icons/custom_005.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "宝石(实机·蓝宝石)",
+      "categories": [
+        "宝石"
+      ],
+      "file": "custom_icons/custom_006.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "暗器(实机·飞刀)",
+      "categories": [
+        "暗器"
+      ],
+      "file": "custom_icons/custom_007.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "暗器(实机·寸阴若梦)",
+      "categories": [
+        "暗器"
+      ],
+      "file": "custom_icons/custom_008.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "烹饪(实机·臭豆腐)",
+      "categories": [
+        "烹饪"
+      ],
+      "file": "custom_icons/custom_009.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "精魄灵石(实机·精魄灵石·青)",
+      "categories": [
+        "精魄灵石"
+      ],
+      "file": "custom_icons/custom_010.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "精魄灵石(实机·精魄灵石·黄)",
+      "categories": [
+        "精魄灵石"
+      ],
+      "file": "custom_icons/custom_011.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "烹饪(实机·醉生梦死)",
+      "categories": [
+        "烹饪"
+      ],
+      "file": "custom_icons/custom_012.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "精魄灵石(实机·精魄灵石·绿)",
+      "categories": [
+        "精魄灵石"
+      ],
+      "file": "custom_icons/custom_013.png",
+      "feat_kind": "tile"
+    },
+    {
+      "name": "一级药品(自学习·auto_0000)",
+      "file": "custom_icons/auto_0000.png",
+      "feat_kind": "tile",
+      "categories": [
+        "一级药品"
+      ],
+      "source": "user_click_close_verified",
+      "src": "20261227_142619/f000163@423.951",
+      "score_before": 0.613
+    },
+    {
+      "name": "二级药品(自学习·auto_0001)",
+      "file": "custom_icons/auto_0001.png",
+      "feat_kind": "tile",
+      "categories": [
+        "二级药品"
+      ],
+      "source": "user_click_close_verified",
+      "src": "find_20261228_184301/f000015@1798454590.213",
+      "score_before": 0.648
+    }
+  ]
+}
