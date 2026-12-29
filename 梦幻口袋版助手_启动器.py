@@ -23,6 +23,10 @@ SM_KEYS = ("coop_assistant.py", "_coop_console.py", "启动协同助手")
 GANG_KEYS = ("gang_assistant.py", "启动帮派助手")
 FIX_SIZE_SCRIPT = os.path.join(ROOT_SM, "fix_mumu_size.py")
 STD_SIZE = (387, 728)
+CRASH_LOG = {
+    "sm": r"D:\MHXY_GANG_ASSISTANT\运行异常日志_师门.log",
+    "gang": r"D:\MHXY_GANG_ASSISTANT\运行异常日志_帮派.log",
+}
 
 _user32 = ctypes.windll.user32
 _user32.GetWindowRect.argtypes = [wt.HWND, ctypes.c_void_p]
@@ -124,6 +128,8 @@ class Launcher(tk.Tk):
         self.target_w_var = tk.StringVar(value=str(STD_SIZE[0]))
         self.target_h_var = tk.StringVar(value=str(STD_SIZE[1]))
         self.auto_size_var = tk.BooleanVar(value=True)
+        self.managed = {"sm": None, "gang": None}
+        self._status_notes = {"sm": ("", 0.0), "gang": ("", 0.0)}
         self._build_ui()
         self._tick()
 
@@ -197,11 +203,6 @@ class Launcher(tk.Tk):
         if not os.path.exists(script):
             messagebox.showerror("启动失败", f"找不到脚本：\n{script}")
             return
-        py_exe = sys.executable
-        if py_exe.lower().endswith("pythonw.exe"):
-            cand = py_exe[:-len("pythonw.exe")] + "python.exe"
-            if os.path.exists(cand):
-                py_exe = cand
         # 启动前先按标准客户区尺寸把游戏窗口调好（同步完成后再拉脚本，防止前几张截图错位）
         if self.auto_size_var.get():
             tw, th = self._target_size()
@@ -210,16 +211,77 @@ class Launcher(tk.Tk):
             ok, msg = run_fix_size(tw, th)
             self.lbl_size_msg.config(text=msg, fg="#0a7d00" if ok else "#b26a00")
         try:
-            subprocess.Popen(
-                [py_exe, "-X", "utf8", script], cwd=cwd,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-            )
+            proc = self._spawn_hidden_python(script, cwd, CRASH_LOG[which])
         except Exception as e:
             messagebox.showerror("启动失败", f"{name} 启动出错：\n{e!r}")
             return
+        now = time.time()
+        self.managed[which] = {
+            "proc": proc, "script": script, "cwd": cwd, "name": name,
+            "intentional_stop": False, "starts": [now], "giveup": False,
+        }
+        self._status_notes[which] = (f"启动器托管中 PID {proc.pid}，异常退出将自动重启", now + 20)
         # 启动后 4 秒后台再复查一次尺寸，防模拟器启动游戏时又弹回非标准大小
         self.after(4000, lambda: self.fix_window_now(background_only=True))
         self.after(800, self._tick)
+
+    def _spawn_hidden_python(self, script, cwd, crash_log):
+        """以无窗口方式启动脚本，同时把 stdout/stderr 和 faulthandler 输出全部落到文件。"""
+        py_exe = sys.executable
+        if py_exe.lower().endswith("pythonw.exe"):
+            cand = py_exe[:-len("pythonw.exe")] + "python.exe"
+            if os.path.exists(cand):
+                py_exe = cand
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        fh = open(crash_log, "ab", buffering=0)
+        try:
+            fh.write(f"\n===== [{ts}] 启动 {script} =====\n".encode("utf-8"))
+            proc = subprocess.Popen(
+                [py_exe, "-u", "-X", "utf8", "-X", "faulthandler", script],
+                cwd=cwd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                close_fds=True,
+            )
+            return proc
+        finally:
+            fh.close()
+
+    def _watchdog_check(self):
+        """总控启动的子脚本若非人为停止而异常退出（rc!=0），自动拉起并把退出码写入异常日志。"""
+        now = time.time()
+        for which, m in list(self.managed.items()):
+            if not m or m.get("intentional_stop") or m.get("giveup"):
+                continue
+            rc = m["proc"].poll()
+            if rc is None:
+                continue
+            # 正常退出（如按 END 优雅退出、互斥量命中已有实例）不自动重启
+            if rc == 0:
+                m["giveup"] = True
+                self._status_notes[which] = ("脚本已正常退出（退出码 0）", now + 30)
+                continue
+            # 统计 10 分钟内的拉起次数，防死循环狂启
+            m["starts"] = [t for t in m.get("starts", []) if now - t < 600]
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            if len(m["starts"]) >= 6:
+                m["giveup"] = True
+                note = f"异常退出(rc={rc})，10分钟内已重启{len(m['starts'])}次仍退出，停止自动拉起"
+                self._status_notes[which] = (note, now + 600)
+            else:
+                m["starts"].append(now)
+                note = f"异常退出(rc={rc})，已自动重启（第{len(m['starts'])}次）"
+                self._status_notes[which] = (note, now + 90)
+            try:
+                with open(CRASH_LOG[which], "a", encoding="utf-8") as lf:
+                    lf.write(f"\n[{ts}] [总控守护] 进程异常退出 rc={rc} -> {note}\n")
+            except Exception:
+                pass
+            if not m["giveup"]:
+                try:
+                    m["proc"] = self._spawn_hidden_python(m["script"], m["cwd"], CRASH_LOG[which])
+                except Exception as e:
+                    m["giveup"] = True
+                    self._status_notes[which] = (f"自动重启失败：{str(e)[:40]}", now + 120)
 
     def _target_size(self):
         try:
@@ -259,6 +321,9 @@ class Launcher(tk.Tk):
             self.lbl_size.config(text="当前：未找到 MuMu安卓设备 窗口", fg="#888888")
 
     def stop_tool(self, which):
+        if self.managed.get(which):
+            self.managed[which]["intentional_stop"] = True
+        self._status_notes[which] = ("已手动停止", time.time() + 20)
         keys = SM_KEYS if which == "sm" else GANG_KEYS
         procs = find_pids(keys)
         if not procs:
@@ -305,11 +370,19 @@ class Launcher(tk.Tk):
 
     def _tick(self):
         self._update_size_label()
+        self._watchdog_check()
+        now = time.time()
         sm = find_pids(SM_KEYS)
         gang = find_pids(GANG_KEYS)
-        self.lbl_sm.config(text=self._fmt_status(sm),
+        sm_text = self._fmt_status(sm)
+        gang_text = self._fmt_status(gang)
+        if self._status_notes["sm"][0] and now < self._status_notes["sm"][1]:
+            sm_text += "  ·  " + self._status_notes["sm"][0]
+        if self._status_notes["gang"][0] and now < self._status_notes["gang"][1]:
+            gang_text += "  ·  " + self._status_notes["gang"][0]
+        self.lbl_sm.config(text=sm_text,
                            fg="#0a7d00" if sm else "#555555")
-        self.lbl_gang.config(text=self._fmt_status(gang),
+        self.lbl_gang.config(text=gang_text,
                              fg="#0a7d00" if gang else "#555555")
         lines = []
         for tag, path in (("帮派", LOG_GANG), ("师门", LOG_SM)):
