@@ -2,6 +2,7 @@
 """梦幻西游口袋版 · 助手控制台（师门协同助手 + 帮派任务助手 合并到一个 UI）。"""
 import os
 import subprocess
+import sys
 import time
 import tkinter as tk
 from tkinter import messagebox, scrolledtext
@@ -66,7 +67,7 @@ class Launcher(tk.Tk):
         f1.pack(fill="x", **pad)
         self.lbl_sm = tk.Label(f1, text="状态：检测中…", anchor="w", font=("Microsoft YaHei", 10, "bold"))
         self.lbl_sm.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        self.btn_sm_start = tk.Button(f1, text="启动（显示窗口）", width=18, height=1,
+        self.btn_sm_start = tk.Button(f1, text="启动（无窗口）", width=18, height=1,
                                       command=lambda: self.start_tool("sm"))
         self.btn_sm_start.grid(row=1, column=0, sticky="w")
         self.btn_sm_stop = tk.Button(f1, text="停止师门", width=14, command=lambda: self.stop_tool("sm"))
@@ -78,7 +79,7 @@ class Launcher(tk.Tk):
         f2.pack(fill="x", **pad)
         self.lbl_gang = tk.Label(f2, text="状态：检测中…", anchor="w", font=("Microsoft YaHei", 10, "bold"))
         self.lbl_gang.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        self.btn_gang_start = tk.Button(f2, text="启动帮派助手", width=18, command=lambda: self.start_tool("gang"))
+        self.btn_gang_start = tk.Button(f2, text="启动（无窗口）", width=18, command=lambda: self.start_tool("gang"))
         self.btn_gang_start.grid(row=1, column=0, sticky="w")
         self.btn_gang_stop = tk.Button(f2, text="停止帮派", width=14, command=lambda: self.stop_tool("gang"))
         self.btn_gang_stop.grid(row=1, column=1, sticky="w", padx=(10, 0))
@@ -97,19 +98,28 @@ class Launcher(tk.Tk):
         self.txt.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     def start_tool(self, which):
+        # 无窗口启动：直接运行目标 Python 脚本并加 CREATE_NO_WINDOW，
+        # 不再经 cmd.exe 弹黑色控制台窗口；热键为 GetAsyncKeyState 全局轮询，不受影响。
         if which == "sm":
-            bat, cwd, keys, name = BAT_SM, ROOT_SM, SM_KEYS, "师门协同助手"
+            script, cwd, keys, name = os.path.join(ROOT_SM, "coop_assistant.py"), ROOT_SM, SM_KEYS, "师门协同助手"
         else:
-            bat, cwd, keys, name = BAT_GANG, ROOT_GANG, GANG_KEYS, "帮派任务助手"
+            script, cwd, keys, name = os.path.join(ROOT_GANG, "gang_assistant.py"), ROOT_GANG, GANG_KEYS, "帮派任务助手"
         if find_pids(keys):
             messagebox.showinfo("提示", f"{name} 已在运行，无需重复启动。")
             return
-        if not os.path.exists(bat):
-            messagebox.showerror("启动失败", f"找不到启动脚本：\n{bat}")
+        if not os.path.exists(script):
+            messagebox.showerror("启动失败", f"找不到脚本：\n{script}")
             return
+        py_exe = sys.executable
+        if py_exe.lower().endswith("pythonw.exe"):
+            cand = py_exe[:-len("pythonw.exe")] + "python.exe"
+            if os.path.exists(cand):
+                py_exe = cand
         try:
-            subprocess.Popen(["cmd.exe", "/c", bat], cwd=cwd,
-                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            subprocess.Popen(
+                [py_exe, "-X", "utf8", script], cwd=cwd,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
         except Exception as e:
             messagebox.showerror("启动失败", f"{name} 启动出错：\n{e!r}")
             return
