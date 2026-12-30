@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 # 兜底限制数值计算库线程数（onnxruntime / OpenMP），需在加载推理库前设置
 os.environ.setdefault("OMP_NUM_THREADS", "2")
 os.environ.setdefault("ORT_NUM_THREADS", "2")
@@ -398,6 +399,11 @@ def record_frame(ledger: dict, session: str, fno: int, category: str,
 _BANK = None
 _FEAT_CACHE = {}
 
+# 找物品 23 类多标签 CNN（可选，模型不存在时自动退回颜色指纹）
+_CNN = {"loaded": False, "model": None, "categories": [], "cat_to_idx": {},
+        "mean": 0.5, "std": 0.25, "in_w": 64, "in_h": 56, "cache": {}}
+_CNN_LOCK = threading.Lock()
+
 
 def _tile_mask(tile: np.ndarray) -> np.ndarray:
     """格子图标前景掩码：格底是浅蓝渐变，按颜色把浅蓝背景剔掉。"""
@@ -573,12 +579,97 @@ def _cell_scores(feat: np.ndarray, bank: dict) -> np.ndarray:
     return 0.8 * inter_a + 0.2 * inter_b
 
 
+def _load_find_cnn():
+    """懒加载 find_cnn/out/find_cnn.pt；缺失或环境异常时返回 None（退回旧颜色匹配）。"""
+    if _CNN["loaded"]:
+        return _CNN["model"]
+    with _CNN_LOCK:
+        if _CNN["loaded"]:
+            return _CNN["model"]
+        _CNN["loaded"] = True
+        model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "find_cnn", "out", "find_cnn.pt")
+        if not os.path.exists(model_path):
+            return None
+        try:
+            import torch
+            from find_cnn.train_find_cnn import SmallCNN
+            torch.set_num_threads(min(4, os.cpu_count() or 2))
+            ck = torch.load(model_path, map_location="cpu", weights_only=False)
+            categories = list(ck.get("categories", []))
+            if not categories:
+                return None
+            model = SmallCNN(len(categories))
+            model.load_state_dict(ck["model_state"])
+            model.eval()
+            in_h, in_w = ck.get("input_size", [56, 64])
+            _CNN.update({
+                "model": model,
+                "categories": categories,
+                "cat_to_idx": {c: i for i, c in enumerate(categories)},
+                "mean": float(ck.get("mean", 0.5)),
+                "std": float(ck.get("std", 0.25)),
+                "in_w": int(in_w),
+                "in_h": int(in_h),
+            })
+            with torch.no_grad():
+                model(torch.zeros(1, 3, int(in_h), int(in_w)))
+        except Exception:
+            _CNN["model"] = None
+        return _CNN["model"]
+
+
+def warmup_find_cnn() -> None:
+    """启动时后台预热 CNN，避免第一次进找东西面板时卡在 torch 导入。"""
+    if _CNN["loaded"]:
+        return
+    threading.Thread(target=_load_find_cnn, name="find-cnn-warmup", daemon=True).start()
+
+
+def cnn_category_probs(tiles: list) -> np.ndarray | None:
+    """对一组格子批量预测 23 类多标签概率，返回 (N, 23) 的 sigmoid 概率。"""
+    model = _load_find_cnn()
+    if model is None or not tiles:
+        return None
+    try:
+        import torch
+        cache = _CNN["cache"]
+        out = [None] * len(tiles)
+        todo, keys = [], []
+        for i, tile in enumerate(tiles):
+            key = (tile.shape, hash(tile.tobytes()))
+            p = cache.get(key)
+            if p is not None:
+                out[i] = p
+            else:
+                todo.append(tile)
+                keys.append((i, key))
+        if todo:
+            xs = []
+            for tile in todo:
+                im = cv2.resize(tile, (_CNN["in_w"], _CNN["in_h"]),
+                                interpolation=cv2.INTER_LINEAR)
+                im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+                im = (im - _CNN["mean"]) / _CNN["std"]
+                xs.append(np.ascontiguousarray(im.transpose(2, 0, 1)))
+            with torch.no_grad():
+                probs = torch.sigmoid(model(torch.from_numpy(np.stack(xs)))).cpu().numpy()
+            for (i, key), p in zip(keys, probs):
+                out[i] = p
+                cache[key] = p
+                if len(cache) > 4000:
+                    cache.clear()
+        return np.stack(out).astype(np.float32)
+    except Exception:
+        return None
+
+
 def score_cells(img: np.ndarray, category: str, cells: list | None = None, skip_marked: bool = True) -> list:
     """按目标类别给当前帧所有格子打分，返回按得分降序的列表。
 
-    每项: {index, row, col, center, box, score, name}
-      score = 该格与目标类别内所有物品的最高相似度（0~1）
-      name  = 最像的目标类别物品名
+    每项: {index, row, col, center, box, score, name, cnn_score, color_score}
+      score = max(CNN 目标类别概率, 颜色指纹相似度)（0~1）
+      name  = 颜色指纹最像的目标类别物品名
     skip_marked=True（默认）时自动排除已经盖上灰底绿勾的已点中格，避免重复点击。
     类别未收录 / 没有图标库时返回 []。
     """
@@ -589,18 +680,25 @@ def score_cells(img: np.ndarray, category: str, cells: list | None = None, skip_
         return []
     if cells is None:
         cells = grid_cells(img)
+    valid = [c for c in cells if not (skip_marked and already_marked(c["tile"]))]
+    if not valid:
+        return []
+    cnn_p = cnn_category_probs([c["tile"] for c in valid])
+    cnn_ci = _CNN["cat_to_idx"].get(cat) if cnn_p is not None else None
     out = []
-    for c in cells:
-        if skip_marked and already_marked(c["tile"]):
-            continue
+    for j, c in enumerate(valid):
         f = tile_feat(c["tile"])
         sc = _cell_scores(f, bank)
         best_i = max(idx, key=lambda k: float(sc[k]))
+        color_score = float(sc[best_i])
+        c_score = float(cnn_p[j, cnn_ci]) if (cnn_p is not None and cnn_ci is not None) else 0.0
         out.append({
             "index": c["index"], "row": c["row"], "col": c["col"],
             "center": c["center"], "box": c["box"],
-            "score": float(sc[best_i]),
+            "score": max(color_score, c_score),
             "name": bank["names"][best_i],
+            "cnn_score": c_score,
+            "color_score": color_score,
         })
     out.sort(key=lambda r: -r["score"])
     return out

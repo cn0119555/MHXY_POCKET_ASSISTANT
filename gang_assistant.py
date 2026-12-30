@@ -1853,6 +1853,7 @@ def main() -> int:
 
     app = GangAssistant(act=not args.no_act)
     app.start_mouse_watch()
+    finditem.warmup_find_cnn()
     gang_learner.set_logger(log)
     _move_own_console()
     log(f"帮派任务助手启动（自动={'开启' if app.act_enabled else '暂停(--no-act)'}）"
