@@ -393,7 +393,8 @@ def learn_find_from_sessions(sess_dirs, max_new: int = 8, time_budget: float = 3
                     if not _imwrite(icon_path, f_tile):
                         handled = True
                         break
-                    nm = f"{cat}(自学习·{fn[:-4]})"
+                    nm_base = str(frames[f_idx].get("target") or "").strip() or cat
+                    nm = f"{nm_base}(自学习·{fn[:-4]})"
                     while nm in existing_names:
                         nm = nm + "_x"
                     existing_names.add(nm)

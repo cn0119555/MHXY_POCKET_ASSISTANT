@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -245,7 +246,6 @@ class GangAssistant:
         f8 = bool(_user32.GetAsyncKeyState(VK_F8) & 0x8000)
         f9 = bool(_user32.GetAsyncKeyState(VK_F9) & 0x8000)
         end_key = bool(_user32.GetAsyncKeyState(VK_END) & 0x8000)
-        lbtn = bool(_user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
 
         if f8 and not self.f8_prev:
             self.reset_round()
@@ -259,10 +259,24 @@ class GangAssistant:
             log("END：收到退出指令")
         self.end_prev = end_key
 
-        if lbtn and not self.lbtn_prev and now >= self.ignore_input_until:
-            self.user_busy_until = now + 3.0
-            self._log_user_click(now)
-        self.lbtn_prev = lbtn
+    def start_mouse_watch(self) -> None:
+        """独立高频线程抓用户左键点击，避免主循环 0.25s 轮询漏掉短点击。"""
+        if getattr(self, "_mouse_watch_started", False):
+            return
+        self._mouse_watch_started = True
+        threading.Thread(target=self._mouse_watch_loop, daemon=True).start()
+
+    def _mouse_watch_loop(self) -> None:
+        prev = False
+        while not self.quit_flag:
+            down = bool(_user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+            if down and not prev:
+                now = time.time()
+                if now >= self.ignore_input_until:
+                    self.user_busy_until = now + 3.0
+                    self._log_user_click(now)
+            prev = down
+            time.sleep(0.008)
 
     def _cursor_in_client(self):
         if not self.hwnd:
@@ -718,7 +732,9 @@ class GangAssistant:
     def _score_cells_named(img, item_names, skip_marked: bool = True) -> list:
         """只按指定物品模板给可见格打分（与 finditem.score_cells 同口径，供具体物品题用）。"""
         bank = finditem.load_bank()
-        idx = [i for i, n in enumerate(bank["names"]) if n in item_names]
+        idx = [i for i, n in enumerate(bank["names"])
+               if n in item_names or any(n.startswith(it + "(") or n.startswith(it + "（")
+                                         for it in item_names)]
         if not idx or bank["feats"] is None:
             return []
         out = []
@@ -854,7 +870,9 @@ class GangAssistant:
                 log(msg)
 
         # 1) 存帧（去重 + category/count 预标注，供以后学习）
-        self._save_find_frame(bgr, extra={"category": cat or None, "count": f["count_txt"] or None,
+        self._save_find_frame(bgr, extra={"category": cat or None,
+                                          "target": (f["item_names"][0] if f.get("item_names") else None),
+                                          "count": f["count_txt"] or None,
                                           "case": "finding" if cat else "unknown"})
 
         # 2) 自动点击门槛
@@ -1834,6 +1852,7 @@ def main() -> int:
         return 0
 
     app = GangAssistant(act=not args.no_act)
+    app.start_mouse_watch()
     gang_learner.set_logger(log)
     _move_own_console()
     log(f"帮派任务助手启动（自动={'开启' if app.act_enabled else '暂停(--no-act)'}）"
