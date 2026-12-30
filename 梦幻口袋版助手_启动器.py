@@ -12,7 +12,7 @@ from tkinter import messagebox, scrolledtext
 
 import psutil
 
-ROOT_SM = r"D:\MHXY_RECORDER"
+ROOT_SM = r"D:\MHXY_SHIMEN_ASSISTANT"
 ROOT_GANG = r"D:\MHXY_GANG_ASSISTANT"
 BAT_SM = os.path.join(ROOT_SM, "启动协同助手_显示窗口.bat")
 BAT_GANG = os.path.join(ROOT_GANG, "启动帮派助手.bat")
