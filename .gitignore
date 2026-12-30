@@ -13,3 +13,6 @@ _enum_*.png
 # 本地环境
 .venv/
 venv/
+# 找物品 CNN 训练产物（数据/模型本地保留，不入库）
+find_cnn/out/
+find_cnn/**/__pycache__/
