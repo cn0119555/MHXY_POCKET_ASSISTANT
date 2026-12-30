@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -34,6 +35,8 @@ from torch.utils.data import DataLoader, Dataset
 ROOT = Path(__file__).resolve().parent.parent
 BANK_DIR = ROOT / "find_bank"
 OUT_DIR = ROOT / "find_cnn" / "out"
+# 帮派与师门两个项目的图标库一起训练（同一种游戏物品、同一套图标）
+DEFAULT_BANK_DIRS = [str(BANK_DIR), r"D:\MHXY_RECORDER\find_bank"]
 
 TILE_W, TILE_H = 59, 50
 IN_W, IN_H = 64, 56
@@ -134,13 +137,38 @@ def augment_tile(tile: np.ndarray, rng: np.random.Generator, strong: bool = True
     return out
 
 
-def build_sources():
-    """返回 (categories, by_cat)。每个 source 含 cats 全部类别标签。"""
-    data = json.load(open(BANK_DIR / "items.json", encoding="utf-8"))
-    categories = sorted(data.get("categories", {}).keys())
-    cat_set = set(categories)
+def build_sources(bank_dirs: list[str] | None = None):
+    """合并多个 find_bank，返回 (categories, by_cat)。
+
+    categories 取所有项目 items.json + custom_items.json 的类别并集；
+    同一张图片（按内容 md5 + 类别集合去重）只保留一次，避免两个项目重复计数。
+    """
+    bank_dirs = [Path(p) for p in (bank_dirs or DEFAULT_BANK_DIRS)]
+    bank_dirs = [p for p in bank_dirs if p.exists()]
+    cat_set = set()
+    metas = []
+    for bank in bank_dirs:
+        data = json.load(open(bank / "items.json", encoding="utf-8"))
+        cats0 = set(data.get("categories", {}).keys())
+        custom_path = bank / "custom_items.json"
+        cdata = json.load(open(custom_path, encoding="utf-8")) if custom_path.exists() else {}
+        cats1 = set()
+        for it in cdata.get("items", []):
+            cats1.update(c for c in it.get("categories", []) if c)
+        cat_set.update(cats0)
+        cat_set.update(cats1)
+        metas.append((bank, data, cdata))
+
+    categories = sorted(cat_set)
     by_cat = {c: [] for c in categories}
     seen = set()
+    hash_cache = {}
+
+    def file_hash(path: Path) -> str:
+        k = str(path)
+        if k not in hash_cache:
+            hash_cache[k] = hashlib.md5(path.read_bytes()).hexdigest()
+        return hash_cache[k]
 
     def add_source(path: Path, item_cats, kind: str, group: str, primary_cat: str):
         cats = [c for c in item_cats if c in cat_set]
@@ -149,34 +177,31 @@ def build_sources():
         im = imread(path)
         if im is None:
             return
-        key = (primary_cat, group)
+        h = file_hash(path)
+        key = (primary_cat, h, tuple(sorted(cats)))
         if key in seen:
             return
         seen.add(key)
         by_cat[primary_cat].append({
             "path": str(path), "cat": primary_cat, "cats": cats,
-            "kind": kind, "group": group,
+            "kind": kind, "group": group + ":" + h[:10],
         })
 
-    for it in data.get("items", []):
-        cats = [c for c in it.get("categories", []) if c in cat_set]
-        if not cats:
-            continue
-        path = BANK_DIR / "icons" / str(it.get("file", ""))
-        group = "official:" + str(it.get("file", ""))
-        # 多类别物品在每个类别桶里都作为来源，标签同时包含所有类别
-        for cat in cats:
-            add_source(path, cats, "official", group, cat)
-
-    custom_path = BANK_DIR / "custom_items.json"
-    if custom_path.exists():
-        cdata = json.load(open(custom_path, encoding="utf-8"))
+    for bank, data, cdata in metas:
+        for it in data.get("items", []):
+            cats = [c for c in it.get("categories", []) if c in cat_set]
+            if not cats:
+                continue
+            path = bank / "icons" / str(it.get("file", ""))
+            group = f"{bank.name}:official:{it.get('file', '')}"
+            for cat in cats:
+                add_source(path, cats, "official", group, cat)
         for it in cdata.get("items", []):
             cats = [c for c in it.get("categories", []) if c in cat_set]
             if not cats:
                 continue
-            path = BANK_DIR / str(it.get("file", ""))
-            group = "real:" + str(it.get("file", ""))
+            path = bank / str(it.get("file", ""))
+            group = f"{bank.name}:real:{it.get('file', '')}"
             for cat in cats:
                 add_source(path, cats, "real", group, cat)
     return categories, by_cat
@@ -311,6 +336,8 @@ def main():
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--bank-dirs", nargs="+", default=None,
+                    help="要合并训练的 find_bank 目录；默认帮派 + 师门两套")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -319,7 +346,7 @@ def main():
     torch.set_num_threads(args.threads or min(12, os.cpu_count() or 4))
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    categories, by_cat = build_sources()
+    categories, by_cat = build_sources(args.bank_dirs)
     cat_to_idx = {c: i for i, c in enumerate(categories)}
     print(f"[data] 类别 {len(categories)}，来源图标 {sum(len(v) for v in by_cat.values())} 张")
     for c in categories:
@@ -435,6 +462,7 @@ def main():
     summary = {
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "elapsed_sec": round(time.time() - t0, 1),
+        "bank_dirs": args.bank_dirs or DEFAULT_BANK_DIRS,
         "num_categories": len(categories),
         "source_counts": {c: len(by_cat[c]) for c in categories},
         "train_samples": int(len(tr_y)),
