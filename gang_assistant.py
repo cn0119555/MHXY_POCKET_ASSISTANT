@@ -1197,21 +1197,27 @@ class GangAssistant:
 
     @staticmethod
     def _mask_iou(a: np.ndarray, b: np.ndarray, max_shift: int = 8):
-        """两幅二值剪影对齐后的最大 IoU（允许 ±max_shift 像素平移，抵消抠图/轮廓偏移）。"""
+        """两幅二值剪影对齐后的最大 IoU（允许 ±max_shift 像素平移，抵消抠图/轮廓偏移）。
+
+        用 matchTemplate 一次算出所有平移的 overlap（等价于原来的 17×17 次 warpAffine，
+        因为裁剪图四周有留白，平移范围内图像面积不变，union = sumA + sumB - overlap）。
+        """
         A = (a > 0).astype(np.uint8)
         B = (b > 0).astype(np.uint8)
-        size = A.shape[0]
-        best, best_d = 0.0, (0, 0)
-        for dy in range(-max_shift, max_shift + 1):
-            for dx in range(-max_shift, max_shift + 1):
-                Bs = cv2.warpAffine(B, np.float32([[1, 0, dx], [0, 1, dy]]), (size, size))
-                inter = int((A & Bs).sum())
-                union = int((A | Bs).sum())
-                if union:
-                    iou = inter / float(union)
-                    if iou > best:
-                        best, best_d = iou, (dx, dy)
-        return float(best), best_d
+        if A.shape != B.shape or A.size == 0:
+            return 0.0, (0, 0)
+        sa, sb = int(A.sum()), int(B.sum())
+        if sa == 0 or sb == 0:
+            return 0.0, (0, 0)
+        P = cv2.copyMakeBorder(A, max_shift, max_shift, max_shift, max_shift,
+                               cv2.BORDER_CONSTANT, value=0)
+        res = cv2.matchTemplate(P, B, cv2.TM_CCORR)
+        _, mv, _, ml = cv2.minMaxLoc(res)
+        inter = int(round(float(mv)))
+        union = sa + sb - inter
+        if union <= 0:
+            return 0.0, (0, 0)
+        return float(inter / float(union)), (int(ml[0]) - max_shift, int(ml[1]) - max_shift)
 
     @classmethod
     def _guess_panel_present(cls, bgr, allow_marked: bool = False) -> bool:
