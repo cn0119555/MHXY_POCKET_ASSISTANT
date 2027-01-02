@@ -133,6 +133,39 @@
       "source": "user_click_close_verified",
       "src": "find_20261228_184301/f000015@1798454590.213",
       "score_before": 0.648
+    },
+    {
+      "name": "鹿茸(自学习·203951)",
+      "file": "custom_icons/custom_014.png",
+      "feat_kind": "tile",
+      "categories": [
+        "二级药品"
+      ],
+      "source": "user_click_close_verified",
+      "src": "find_20261230_203951/f000015",
+      "score_before": 0.671
+    },
+    {
+      "name": "血珊瑚(自学习·auto_0002)",
+      "file": "custom_icons/auto_0002.png",
+      "feat_kind": "tile",
+      "categories": [
+        "二级药品"
+      ],
+      "source": "manual_takeover_verified",
+      "src": "find_20270102_090613/f000007#cell6",
+      "score_before": 0.503
+    },
+    {
+      "name": "酒(自学习·auto_0003)",
+      "file": "custom_icons/auto_0003.png",
+      "feat_kind": "tile",
+      "categories": [
+        "酒"
+      ],
+      "source": "user_click_verified",
+      "src": "20270102_085124/f000033@520.578",
+      "score_before": 0.0
     }
   ]
 }
